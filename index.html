@@ -1,0 +1,998 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ScanAttend — Student Attendance</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/quagga/0.12.1/quagga.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Syne:wght@400;600;700;800&display=swap');
+
+  :root {
+    --bg: #0a0a0f;
+    --surface: #111118;
+    --surface2: #1a1a24;
+    --border: #2a2a3a;
+    --accent: #00e5a0;
+    --accent2: #7b5ea7;
+    --danger: #ff4d6d;
+    --warn: #ffd166;
+    --text: #e8e8f0;
+    --muted: #6b6b88;
+    --mono: 'Space Mono', monospace;
+    --sans: 'Syne', sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Grid background */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(0,229,160,0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0,229,160,0.03) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  /* Header */
+  header {
+    position: relative;
+    z-index: 10;
+    padding: 24px 40px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--border);
+    background: rgba(10,10,15,0.8);
+    backdrop-filter: blur(12px);
+  }
+
+  .logo {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .logo-icon {
+    width: 36px;
+    height: 36px;
+    background: var(--accent);
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .logo-icon svg { width: 20px; height: 20px; }
+
+  .logo-text {
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: -0.5px;
+  }
+
+  .logo-text span { color: var(--accent); }
+
+  .header-meta {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+    text-align: right;
+    line-height: 1.6;
+  }
+
+  #live-clock { color: var(--accent); }
+
+  /* Main layout */
+  main {
+    position: relative;
+    z-index: 1;
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 40px 24px;
+    display: grid;
+    grid-template-columns: 380px 1fr;
+    gap: 24px;
+  }
+
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; }
+    header { padding: 16px 20px; }
+  }
+
+  /* Panels */
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    overflow: hidden;
+  }
+
+  .panel-header {
+    padding: 18px 24px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--surface2);
+  }
+
+  .panel-header h2 {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text);
+  }
+
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    animation: pulse 2s ease-in-out infinite;
+  }
+
+  .dot.inactive { background: var(--muted); animation: none; }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.5; transform: scale(0.8); }
+  }
+
+  /* Scanner panel */
+  .scanner-body { padding: 24px; }
+
+  #scanner-container {
+    position: relative;
+    background: #000;
+    border-radius: 12px;
+    overflow: hidden;
+    aspect-ratio: 4/3;
+    border: 2px solid var(--border);
+    transition: border-color 0.3s;
+  }
+
+  #scanner-container.active { border-color: var(--accent); }
+  #scanner-container.error-state { border-color: var(--danger); }
+
+  #scanner-container video,
+  #scanner-container canvas {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: cover;
+  }
+
+  /* Scan overlay */
+  .scan-overlay {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 5;
+  }
+
+  .scan-frame {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 65%;
+    height: 50%;
+  }
+
+  .scan-frame::before,
+  .scan-frame::after,
+  .scan-frame span::before,
+  .scan-frame span::after {
+    content: '';
+    position: absolute;
+    width: 20px;
+    height: 20px;
+    border-color: var(--accent);
+    border-style: solid;
+  }
+
+  .scan-frame::before { top: 0; left: 0; border-width: 2px 0 0 2px; }
+  .scan-frame::after  { top: 0; right: 0; border-width: 2px 2px 0 0; }
+  .scan-frame span::before { bottom: 0; left: 0; border-width: 0 0 2px 2px; }
+  .scan-frame span::after  { bottom: 0; right: 0; border-width: 0 2px 2px 0; }
+
+  .scan-line {
+    position: absolute;
+    top: 50%;
+    left: 0; right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    animation: scanline 2s ease-in-out infinite;
+  }
+
+  @keyframes scanline {
+    0% { top: 20%; opacity: 0; }
+    10% { opacity: 1; }
+    90% { opacity: 1; }
+    100% { top: 80%; opacity: 0; }
+  }
+
+  .camera-placeholder {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    color: var(--muted);
+  }
+
+  .camera-placeholder svg { width: 48px; height: 48px; opacity: 0.4; }
+  .camera-placeholder p { font-size: 13px; font-family: var(--mono); }
+
+  /* Status badge */
+  #scan-status {
+    margin-top: 14px;
+    padding: 10px 14px;
+    border-radius: 8px;
+    font-family: var(--mono);
+    font-size: 12px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    transition: all 0.3s;
+    min-height: 40px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  #scan-status.success {
+    background: rgba(0,229,160,0.08);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  #scan-status.error {
+    background: rgba(255,77,109,0.08);
+    border-color: var(--danger);
+    color: var(--danger);
+  }
+
+  #scan-status.warn {
+    background: rgba(255,209,102,0.08);
+    border-color: var(--warn);
+    color: var(--warn);
+  }
+
+  /* Buttons */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 11px 20px;
+    border-radius: 8px;
+    font-family: var(--sans);
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    border: none;
+    transition: all 0.2s;
+    letter-spacing: 0.02em;
+  }
+
+  .btn-primary {
+    background: var(--accent);
+    color: #000;
+  }
+
+  .btn-primary:hover { background: #00ffb3; transform: translateY(-1px); }
+
+  .btn-outline {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text);
+  }
+
+  .btn-outline:hover { border-color: var(--accent); color: var(--accent); }
+
+  .btn-danger {
+    background: transparent;
+    border: 1px solid var(--danger);
+    color: var(--danger);
+  }
+
+  .btn-danger:hover { background: rgba(255,77,109,0.1); }
+
+  .btn-excel {
+    background: #1d6f42;
+    color: #fff;
+  }
+
+  .btn-excel:hover { background: #22844f; transform: translateY(-1px); }
+
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none !important; }
+
+  .btn-row {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 16px;
+  }
+
+  /* Manual entry */
+  .divider {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 20px 0;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.1em;
+  }
+
+  .divider::before,
+  .divider::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--border);
+  }
+
+  .input-group {
+    display: flex;
+    gap: 8px;
+  }
+
+  .input-group input {
+    flex: 1;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 11px 14px;
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 13px;
+    outline: none;
+    transition: border-color 0.2s;
+    text-transform: uppercase;
+  }
+
+  .input-group input:focus { border-color: var(--accent); }
+  .input-group input::placeholder { color: var(--muted); text-transform: none; }
+
+  /* Stats */
+  .stats-row {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 1px;
+    background: var(--border);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .stat-card {
+    background: var(--surface2);
+    padding: 18px 20px;
+    text-align: center;
+  }
+
+  .stat-value {
+    font-size: 28px;
+    font-weight: 800;
+    color: var(--accent);
+    font-family: var(--mono);
+    line-height: 1;
+  }
+
+  .stat-label {
+    font-size: 11px;
+    color: var(--muted);
+    margin-top: 6px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  /* Table */
+  .table-wrap {
+    padding: 0;
+    max-height: 480px;
+    overflow-y: auto;
+  }
+
+  .table-wrap::-webkit-scrollbar { width: 4px; }
+  .table-wrap::-webkit-scrollbar-track { background: transparent; }
+  .table-wrap::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+
+  thead th {
+    background: var(--surface2);
+    padding: 12px 20px;
+    text-align: left;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--muted);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    border-bottom: 1px solid var(--border);
+    position: sticky;
+    top: 0;
+    z-index: 2;
+  }
+
+  tbody tr {
+    border-bottom: 1px solid rgba(42,42,58,0.5);
+    transition: background 0.15s;
+    animation: rowIn 0.3s ease forwards;
+  }
+
+  @keyframes rowIn {
+    from { opacity: 0; transform: translateX(-10px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+
+  tbody tr:hover { background: var(--surface2); }
+
+  tbody td {
+    padding: 13px 20px;
+    vertical-align: middle;
+  }
+
+  .usn-cell {
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--accent);
+    letter-spacing: 0.04em;
+  }
+
+  .sno-cell {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    width: 40px;
+  }
+
+  .date-cell { color: var(--muted); font-size: 12px; font-family: var(--mono); }
+  .time-cell { font-family: var(--mono); font-size: 12px; }
+
+  .method-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+
+  .badge-scan {
+    background: rgba(0,229,160,0.12);
+    color: var(--accent);
+    border: 1px solid rgba(0,229,160,0.2);
+  }
+
+  .badge-manual {
+    background: rgba(123,94,167,0.15);
+    color: #a07fd4;
+    border: 1px solid rgba(123,94,167,0.25);
+  }
+
+  .del-btn {
+    background: none;
+    border: none;
+    color: var(--muted);
+    cursor: pointer;
+    padding: 4px 8px;
+    border-radius: 4px;
+    transition: all 0.15s;
+    font-size: 14px;
+  }
+
+  .del-btn:hover { color: var(--danger); background: rgba(255,77,109,0.1); }
+
+  /* Empty state */
+  .empty-state {
+    padding: 60px 24px;
+    text-align: center;
+    color: var(--muted);
+  }
+
+  .empty-state svg { width: 48px; height: 48px; opacity: 0.3; margin-bottom: 16px; }
+  .empty-state p { font-size: 14px; }
+  .empty-state small { font-family: var(--mono); font-size: 12px; }
+
+  /* Action bar */
+  .action-bar {
+    padding: 16px 24px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    background: var(--surface2);
+  }
+
+  /* Session input */
+  .session-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+
+  .field label {
+    display: block;
+    font-size: 11px;
+    font-family: var(--mono);
+    color: var(--muted);
+    margin-bottom: 6px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .field input, .field select {
+    width: 100%;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 9px 12px;
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 12px;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+
+  .field input:focus, .field select:focus { border-color: var(--accent); }
+  .field select option { background: var(--surface); }
+
+  /* Toast */
+  #toast {
+    position: fixed;
+    bottom: 30px;
+    right: 30px;
+    padding: 14px 20px;
+    border-radius: 10px;
+    font-family: var(--mono);
+    font-size: 13px;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    transform: translateY(80px);
+    opacity: 0;
+    transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+    max-width: 320px;
+  }
+
+  #toast.show { transform: translateY(0); opacity: 1; }
+  #toast.success { background: #0d2b20; border: 1px solid var(--accent); color: var(--accent); }
+  #toast.error { background: #2b0d15; border: 1px solid var(--danger); color: var(--danger); }
+  #toast.warn { background: #2b240d; border: 1px solid var(--warn); color: var(--warn); }
+
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <div class="logo-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.5" stroke-linecap="round">
+        <rect x="3" y="3" width="4" height="18" rx="1"/>
+        <rect x="9" y="3" width="2" height="18" rx="0.5"/>
+        <rect x="13" y="3" width="3" height="18" rx="1"/>
+        <rect x="18" y="3" width="2" height="18" rx="0.5"/>
+      </svg>
+    </div>
+    <div class="logo-text">Scan<span>Attend</span></div>
+  </div>
+  <div class="header-meta">
+    <div id="live-clock">--:--:--</div>
+    <div id="live-date">Loading...</div>
+  </div>
+</header>
+
+<main>
+  <!-- LEFT: Scanner Panel -->
+  <div>
+    <div class="panel" style="margin-bottom:24px;">
+      <div class="panel-header">
+        <div class="dot inactive" id="cam-dot"></div>
+        <h2>Barcode Scanner</h2>
+      </div>
+      <div class="scanner-body">
+
+        <!-- Session fields -->
+        <div class="session-row">
+          <div class="field">
+            <label>Subject</label>
+            <input type="text" id="subject" placeholder="e.g. CS301" />
+          </div>
+          <div class="field">
+            <label>Section</label>
+            <select id="section">
+              <option value="">Select</option>
+              <option>A</option><option>B</option><option>C</option><option>D</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Camera view -->
+        <div id="scanner-container">
+          <div class="camera-placeholder" id="cam-placeholder">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/>
+              <circle cx="12" cy="13" r="4"/>
+            </svg>
+            <p>Camera inactive</p>
+          </div>
+          <div class="scan-overlay" id="scan-overlay" style="display:none">
+            <div class="scan-frame"><span></span></div>
+            <div class="scan-line"></div>
+          </div>
+        </div>
+
+        <div id="scan-status">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          Waiting to start camera...
+        </div>
+
+        <div class="btn-row">
+          <button class="btn btn-primary" id="startBtn" onclick="startCamera()">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            Start Camera
+          </button>
+          <button class="btn btn-outline" id="stopBtn" onclick="stopCamera()" disabled>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            Stop
+          </button>
+        </div>
+
+        <div class="divider">OR ENTER MANUALLY</div>
+
+        <div class="input-group">
+          <input type="text" id="manual-usn" placeholder="Enter USN (e.g. 1RV21CS001)" maxlength="15" />
+          <button class="btn btn-outline" onclick="addManual()">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            Add
+          </button>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT: Attendance Panel -->
+  <div class="panel" style="display:flex; flex-direction:column;">
+    <div class="panel-header">
+      <div class="dot" id="list-dot"></div>
+      <h2>Attendance Register</h2>
+    </div>
+
+    <div class="stats-row">
+      <div class="stat-card">
+        <div class="stat-value" id="stat-total">0</div>
+        <div class="stat-label">Total</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value" id="stat-scan" style="color:#7b5ea7">0</div>
+        <div class="stat-label">Scanned</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value" id="stat-manual" style="color:var(--warn)">0</div>
+        <div class="stat-label">Manual</div>
+      </div>
+    </div>
+
+    <div class="table-wrap" id="table-wrap">
+      <div class="empty-state" id="empty-state">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+          <rect x="3" y="3" width="4" height="18" rx="1"/><rect x="9" y="3" width="2" height="18" rx="0.5"/>
+          <rect x="13" y="3" width="3" height="18" rx="1"/><rect x="18" y="3" width="2" height="18" rx="0.5"/>
+        </svg>
+        <p>No students recorded yet</p>
+        <small>Scan a barcode or enter USN manually</small>
+      </div>
+      <table id="att-table" style="display:none;">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>USN</th>
+            <th>Date</th>
+            <th>Time</th>
+            <th>Method</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="att-tbody"></tbody>
+      </table>
+    </div>
+
+    <div class="action-bar">
+      <span style="font-size:12px; font-family:var(--mono); color:var(--muted)" id="session-info">No session info</span>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <button class="btn btn-danger" onclick="clearAll()">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+          Clear All
+        </button>
+        <button class="btn btn-excel" onclick="exportExcel()">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Export Excel
+        </button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<div id="toast"></div>
+
+<script>
+// ─── State ───────────────────────────────────────────────────
+let attendance = [];
+let scanActive = false;
+let lastScanned = '';
+let lastScannedTime = 0;
+let scanCount = 0, manualCount = 0;
+
+// ─── Clock ───────────────────────────────────────────────────
+function updateClock() {
+  const now = new Date();
+  document.getElementById('live-clock').textContent =
+    now.toLocaleTimeString('en-IN', { hour12: false });
+  document.getElementById('live-date').textContent =
+    now.toLocaleDateString('en-IN', { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' });
+}
+setInterval(updateClock, 1000);
+updateClock();
+
+function updateSessionInfo() {
+  const subject = document.getElementById('subject').value || 'No Subject';
+  const section = document.getElementById('section').value || '–';
+  document.getElementById('session-info').textContent = `${subject} · Sec ${section}`;
+}
+document.getElementById('subject').addEventListener('input', updateSessionInfo);
+document.getElementById('section').addEventListener('change', updateSessionInfo);
+updateSessionInfo();
+
+// ─── Toast ───────────────────────────────────────────────────
+function showToast(msg, type = 'success') {
+  const t = document.getElementById('toast');
+  const icons = {
+    success: '✓',
+    error: '✕',
+    warn: '!'
+  };
+  t.textContent = icons[type] + '  ' + msg;
+  t.className = `show ${type}`;
+  clearTimeout(t._tid);
+  t._tid = setTimeout(() => t.classList.remove('show'), 3000);
+}
+
+// ─── Camera / Quagga ─────────────────────────────────────────
+function startCamera() {
+  const container = document.getElementById('scanner-container');
+  setStatus('Initializing camera...', '');
+  document.getElementById('startBtn').disabled = true;
+
+  Quagga.init({
+    inputStream: {
+      type: 'LiveStream',
+      target: container,
+      constraints: {
+        facingMode: 'environment',
+        width: { ideal: 1280 },
+        height: { ideal: 720 }
+      }
+    },
+    decoder: {
+      readers: ['code_128_reader', 'code_39_reader', 'ean_reader', 'ean_8_reader', 'upc_reader']
+    },
+    locate: true
+  }, function(err) {
+    if (err) {
+      setStatus('Camera error: ' + err.message, 'error');
+      document.getElementById('startBtn').disabled = false;
+      document.getElementById('scanner-container').classList.add('error-state');
+      showToast('Camera failed to start', 'error');
+      return;
+    }
+    Quagga.start();
+    scanActive = true;
+    document.getElementById('cam-placeholder').style.display = 'none';
+    document.getElementById('scan-overlay').style.display = 'block';
+    document.getElementById('scanner-container').classList.add('active');
+    document.getElementById('cam-dot').classList.remove('inactive');
+    document.getElementById('startBtn').disabled = true;
+    document.getElementById('stopBtn').disabled = false;
+    setStatus('Scanning — point at a barcode', 'success');
+  });
+
+  Quagga.onDetected(function(result) {
+    const code = result.codeResult.code;
+    const now = Date.now();
+    // Debounce: ignore same code within 3 seconds
+    if (code === lastScanned && now - lastScannedTime < 3000) return;
+    lastScanned = code;
+    lastScannedTime = now;
+    addEntry(code.toUpperCase(), 'scan');
+  });
+}
+
+function stopCamera() {
+  if (scanActive) {
+    Quagga.stop();
+    scanActive = false;
+  }
+  document.getElementById('cam-placeholder').style.display = 'flex';
+  document.getElementById('scan-overlay').style.display = 'none';
+  document.getElementById('scanner-container').classList.remove('active');
+  document.getElementById('cam-dot').classList.add('inactive');
+  document.getElementById('startBtn').disabled = false;
+  document.getElementById('stopBtn').disabled = true;
+  setStatus('Camera stopped', '');
+}
+
+// ─── Entry Logic ─────────────────────────────────────────────
+function addEntry(usn, method) {
+  usn = usn.trim().toUpperCase();
+  if (!usn) { showToast('USN cannot be empty', 'warn'); return; }
+
+  if (attendance.find(e => e.usn === usn)) {
+    setStatus(`${usn} already recorded!`, 'warn');
+    showToast(`${usn} already recorded`, 'warn');
+    return;
+  }
+
+  const now = new Date();
+  const entry = {
+    usn,
+    date: now.toLocaleDateString('en-IN', { day:'2-digit', month:'short', year:'numeric' }),
+    time: now.toLocaleTimeString('en-IN', { hour:'2-digit', minute:'2-digit', second:'2-digit', hour12: true }),
+    method
+  };
+
+  attendance.push(entry);
+  if (method === 'scan') { scanCount++; setStatus(`✓ Scanned: ${usn}`, 'success'); }
+  else { manualCount++; }
+
+  renderTable();
+  updateStats();
+  showToast(method === 'scan' ? `Scanned: ${usn}` : `Added: ${usn}`, 'success');
+
+  if (method === 'manual') {
+    document.getElementById('manual-usn').value = '';
+  }
+}
+
+function addManual() {
+  const val = document.getElementById('manual-usn').value;
+  if (!val.trim()) { showToast('Please enter a USN', 'warn'); return; }
+  addEntry(val, 'manual');
+}
+
+document.getElementById('manual-usn').addEventListener('keydown', e => {
+  if (e.key === 'Enter') addManual();
+});
+
+function deleteEntry(idx) {
+  const entry = attendance[idx];
+  if (entry.method === 'scan') scanCount = Math.max(0, scanCount-1);
+  else manualCount = Math.max(0, manualCount-1);
+  attendance.splice(idx, 1);
+  renderTable();
+  updateStats();
+  showToast('Entry removed', 'warn');
+}
+
+function clearAll() {
+  if (attendance.length === 0) { showToast('Nothing to clear', 'warn'); return; }
+  if (!confirm(`Clear all ${attendance.length} entries?`)) return;
+  attendance = [];
+  scanCount = 0;
+  manualCount = 0;
+  renderTable();
+  updateStats();
+  showToast('Attendance cleared', 'warn');
+}
+
+// ─── Render ───────────────────────────────────────────────────
+function renderTable() {
+  const tbody = document.getElementById('att-tbody');
+  const table = document.getElementById('att-table');
+  const empty = document.getElementById('empty-state');
+
+  if (attendance.length === 0) {
+    table.style.display = 'none';
+    empty.style.display = 'block';
+    return;
+  }
+
+  table.style.display = 'table';
+  empty.style.display = 'none';
+
+  tbody.innerHTML = '';
+  [...attendance].reverse().forEach((e, i) => {
+    const realIdx = attendance.length - 1 - i;
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td class="sno-cell">${attendance.length - i}</td>
+      <td class="usn-cell">${e.usn}</td>
+      <td class="date-cell">${e.date}</td>
+      <td class="time-cell">${e.time}</td>
+      <td>
+        <span class="method-badge ${e.method === 'scan' ? 'badge-scan' : 'badge-manual'}">
+          ${e.method === 'scan' ? '⦿ Scan' : '⌨ Manual'}
+        </span>
+      </td>
+      <td><button class="del-btn" onclick="deleteEntry(${realIdx})" title="Remove">✕</button></td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+function updateStats() {
+  document.getElementById('stat-total').textContent = attendance.length;
+  document.getElementById('stat-scan').textContent = scanCount;
+  document.getElementById('stat-manual').textContent = manualCount;
+}
+
+// ─── Status ───────────────────────────────────────────────────
+function setStatus(msg, type) {
+  const el = document.getElementById('scan-status');
+  el.textContent = msg;
+  el.className = type ? type : '';
+}
+
+// ─── Export Excel ─────────────────────────────────────────────
+function exportExcel() {
+  if (attendance.length === 0) { showToast('No attendance to export', 'warn'); return; }
+
+  const subject = document.getElementById('subject').value || 'Subject';
+  const section = document.getElementById('section').value || '-';
+  const dateStr = new Date().toLocaleDateString('en-IN');
+
+  const header = [['ScanAttend — Attendance Report'], [`Subject: ${subject}`, `Section: ${section}`, `Date: ${dateStr}`], []];
+  const cols = [['#', 'USN', 'Date', 'Time', 'Method']];
+  const rows = attendance.map((e, i) => [i+1, e.usn, e.date, e.time, e.method === 'scan' ? 'Barcode Scan' : 'Manual Entry']);
+
+  const wsData = [...header, ...cols, ...rows];
+  const ws = XLSX.utils.aoa_to_sheet(wsData);
+
+  // Column widths
+  ws['!cols'] = [{ wch: 5 }, { wch: 18 }, { wch: 16 }, { wch: 14 }, { wch: 16 }];
+
+  // Style header rows (basic)
+  ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 4 } }];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Attendance');
+
+  const filename = `Attendance_${subject}_${section}_${new Date().toISOString().split('T')[0]}.xlsx`;
+  XLSX.writeFile(wb, filename);
+  showToast(`Exported: ${filename}`, 'success');
+}
+</script>
+</body>
+</html>
